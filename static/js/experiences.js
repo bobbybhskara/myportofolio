@@ -6,9 +6,11 @@
 
     const DUMMY_UUID = "00000000-0000-0000-0000-000000000000";
     const SEARCH_DEBOUNCE_DELAY = 300;
+    const EXPERIENCE_FIELDS = [
+        "title", "description", "category", "started_at", "ended_at", "thumbnail",
+    ];
     const config = {
         experiencesEndpoint: app.dataset.experiencesEndpoint,
-        createExperienceEndpoint: app.dataset.createExperienceEndpoint,
         starUrlTemplate: app.dataset.starUrlTemplate,
         editUrlTemplate: app.dataset.editUrlTemplate,
         deleteUrlTemplate: app.dataset.deleteUrlTemplate,
@@ -93,7 +95,6 @@
             `;
         }
 
-        const starUrl = experienceUrl(config.starUrlTemplate, experienceId);
         const starredClass = experience.is_starred ? " is-starred" : "";
         const starText = experience.is_starred ? "Unstar" : "Star";
         const starTitle = experience.is_starred
@@ -101,20 +102,17 @@
             : "Star this experience";
 
         return `
-            <form method="post" action="${escapeHtml(starUrl)}" class="star-form">
-                <input type="hidden" name="csrfmiddlewaretoken" value="${escapeHtml(config.csrfToken)}">
-                <button type="submit" class="button button-star${starredClass}" title="${starTitle}">
-                    <span aria-hidden="true">★</span>
-                    ${starText}
-                    <span class="star-count">${experience.star_count}</span>
-                </button>
-            </form>
+            <button type="button" class="button button-star${starredClass}"
+                    data-action="star" data-id="${escapeHtml(experienceId)}" title="${starTitle}">
+                <span aria-hidden="true">★</span>
+                ${starText}
+                <span class="star-count">${experience.star_count}</span>
+            </button>
         `;
     }
 
-    function buildExperienceCardElement(item) {
-        const experience = item.fields;
-        const experienceId = item.pk;
+    function buildExperienceCardElement(experience) {
+        const experienceId = experience.id;
         const articleElement = document.createElement("article");
         articleElement.className = "experience-card";
 
@@ -136,10 +134,8 @@
             : "";
         const deleteHtml = config.isSuperuser
             ? `
-                <form method="post" action="${escapeHtml(experienceUrl(config.deleteUrlTemplate, experienceId))}" class="experience-delete-form">
-                    <input type="hidden" name="csrfmiddlewaretoken" value="${escapeHtml(config.csrfToken)}">
-                    <button type="submit" class="button button-danger">Delete</button>
-                </form>
+                <button type="button" class="button button-danger"
+                        data-action="delete" data-id="${escapeHtml(experienceId)}">Delete</button>
             `
             : "";
         const actionsHtml = editHtml || deleteHtml
@@ -156,15 +152,6 @@
             ${buildStarControl(experience, experienceId)}
             ${actionsHtml}
         `;
-
-        const deleteForm = articleElement.querySelector(".experience-delete-form");
-        if (deleteForm) {
-            deleteForm.addEventListener("submit", (event) => {
-                if (!window.confirm("Delete this experience?")) {
-                    event.preventDefault();
-                }
-            });
-        }
 
         return articleElement;
     }
@@ -195,8 +182,8 @@
                 return;
             }
 
-            experienceData.forEach((item) => {
-                gridContainer.appendChild(buildExperienceCardElement(item));
+            experienceData.forEach((experience) => {
+                gridContainer.appendChild(buildExperienceCardElement(experience));
             });
             displayPageSection({ showGrid: true });
         } catch (error) {
@@ -204,6 +191,32 @@
             console.error("Error loading experiences:", error);
             displayPageSection({ showError: true });
         }
+    }
+
+    function apiErrorMessage(data, status) {
+        const messages = Object.values(data).flat().filter(
+            (value) => typeof value === "string",
+        );
+        return messages.join(" ") || `Request failed (HTTP ${status}).`;
+    }
+
+    async function writeExperience(url, method, payload) {
+        const response = await fetch(url, {
+            method,
+            headers: {
+                Accept: "application/json",
+                "Content-Type": "application/json",
+                "X-CSRFToken": getCookie("csrftoken") || config.csrfToken,
+            },
+            body: payload === undefined ? undefined : JSON.stringify(payload),
+        });
+        if (response.status === 204 && response.ok) return null;
+
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(apiErrorMessage(data, response.status));
+        }
+        return data;
     }
 
     async function addExperience(event) {
@@ -214,50 +227,54 @@
         submitButton.disabled = true;
 
         try {
-            const response = await fetch(config.createExperienceEndpoint, {
-                method: "POST",
-                headers: {
-                    "X-CSRFToken": (
-                        getCookie("csrftoken") || config.csrfToken
-                    ),
-                    Accept: "application/json",
-                },
-                body: new FormData(experienceForm),
-            });
-            const result = await response.json().catch(() => ({}));
-
-            if (!response.ok) {
-                const errorMessages = result.errors
-                    ? Object.values(result.errors)
-                        .flat()
-                        .map((error) => error.message)
-                    : [
-                        result.message
-                        || `Request failed (HTTP ${response.status}).`,
-                    ];
-                showToast(
-                    "Failed to add experience",
-                    errorMessages.join(" "),
-                    "error",
-                );
-                return;
-            }
+            const fields = new FormData(experienceForm);
+            const payload = Object.fromEntries(
+                EXPERIENCE_FIELDS.map((name) => [name, fields.get(name)]),
+            );
+            await writeExperience(config.experiencesEndpoint, "POST", payload);
 
             experienceForm.reset();
             closeExperienceModal();
-            showToast("Success", result.message, "success");
+            showToast("Success", "Experience created.", "success");
             await fetchExperiences(searchInput.value.trim());
         } catch (error) {
             console.error("Error adding experience:", error);
-            showToast(
-                "Failed to add experience",
-                "Could not connect to the server. Please try again.",
-                "error",
-            );
+            showToast("Failed to add experience", error.message, "error");
         } finally {
             submitButton.disabled = false;
         }
     }
+
+    gridContainer.addEventListener("click", async (event) => {
+        const button = event.target.closest("button[data-action]");
+        if (!button || button.disabled) return;
+
+        const action = button.dataset.action;
+        if (action === "delete" && !window.confirm("Delete this experience?")) {
+            return;
+        }
+
+        button.disabled = true;
+        try {
+            const template = action === "star"
+                ? config.starUrlTemplate
+                : config.deleteUrlTemplate;
+            await writeExperience(
+                experienceUrl(template, button.dataset.id),
+                action === "star" ? "POST" : "DELETE",
+            );
+            showToast(
+                "Success",
+                action === "star" ? "Star updated." : "Experience deleted.",
+                "success",
+            );
+            await fetchExperiences(searchInput.value.trim());
+        } catch (error) {
+            showToast("Request failed", error.message, "error");
+        } finally {
+            button.disabled = false;
+        }
+    });
 
     function searchExperiences() {
         const searchQuery = searchInput.value.trim();

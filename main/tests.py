@@ -213,7 +213,7 @@ class MainTest(TestCase):
         self.assertContains(response, "js/experiences.js")
         self.assertContains(
             response,
-            f'data-experiences-endpoint="{reverse("main:get_experiences_json")}"',
+            f'data-experiences-endpoint="{reverse("api:experience-list")}"',
         )
         self.assertNotContains(response, self.experience.title)
         self.assertNotContains(response, self.experience.description)
@@ -389,7 +389,7 @@ class MainTest(TestCase):
         )
         self.assertContains(
             response,
-            f'data-delete-url-template="{reverse("main:delete_experience", args=[dummy_id])}"',
+            f'data-delete-url-template="{reverse("api:experience-detail", args=[dummy_id])}"',
         )
         self.assertContains(response, 'data-is-superuser="true"')
         self.assertContains(response, 'data-can-edit="true"')
@@ -514,7 +514,7 @@ class MainTest(TestCase):
 
         self.assertContains(
             response,
-            f'data-delete-url-template="{reverse("main:delete_experience", args=[dummy_id])}"',
+            f'data-delete-url-template="{reverse("api:experience-detail", args=[dummy_id])}"',
         )
         self.assertContains(response, "data-csrf-token=")
 
@@ -686,7 +686,7 @@ class ExperienceAuthorizationTest(TestCase):
         self.assertContains(response, f'action="{self.create_url}"')
         self.assertContains(
             response,
-            f'data-create-experience-endpoint="{reverse("main:create_experience_ajax")}"',
+            f'data-experiences-endpoint="{reverse("api:experience-list")}"',
         )
         self.assertContains(response, "csrfmiddlewaretoken")
         self.assertEqual(
@@ -1025,10 +1025,27 @@ class ExperienceStarTest(TestCase):
 
         self.assertContains(
             response,
-            f'data-star-url-template="{reverse("main:toggle_experience_star", args=[dummy_id])}"',
+            f'data-star-url-template="{reverse("api:experience-star", args=[dummy_id])}"',
         )
         self.assertContains(response, "data-csrf-token=")
         self.assertContains(response, 'data-is-authenticated="true"')
+
+    def test_experience_page_supplies_csrf_for_api_star(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.regular_user)
+
+        page = client.get(reverse("main:show_experience"))
+        self.assertEqual(page.status_code, 200)
+        token = client.cookies["csrftoken"].value
+        response = client.post(
+            reverse("api:experience-star", args=[self.experience.id]),
+            HTTP_ACCEPT="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["is_starred"])
+        self.assertTrue(self.experience.starred_by.filter(pk=self.regular_user.pk).exists())
 
     def test_guest_experience_page_exposes_login_configuration(self):
         response = self.client.get(reverse("main:show_experience"))
