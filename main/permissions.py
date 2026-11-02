@@ -2,9 +2,17 @@ from functools import wraps
 
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
+from rest_framework.permissions import BasePermission, SAFE_METHODS
 
 
 LOGIN_URL = "main:login"
+
+
+class IsPortfolioOwnerOrReadOnly(BasePermission):
+    message = "Only the portfolio owner can change projects."
+
+    def has_permission(self, request, view):
+        return request.method in SAFE_METHODS or request.user.is_superuser
 
 
 def superuser_required(view_func):
