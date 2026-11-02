@@ -5,7 +5,14 @@ from django.core.validators import URLValidator
 from django.utils.html import strip_tags
 from rest_framework import serializers
 
-from main.models import Project
+from main.models import Experience, Project
+
+
+class NullableDateField(serializers.DateField):
+    def to_internal_value(self, value):
+        if value == "":
+            return None
+        return super().to_internal_value(value)
 
 
 class ProjectSerializer(serializers.ModelSerializer):
@@ -81,6 +88,78 @@ class ProjectSerializer(serializers.ModelSerializer):
 
     def validate_note(self, value):
         return strip_tags(value).strip()
+
+    def get_star_count(self, obj):
+        return obj.starred_by.count()
+
+    def get_is_starred(self, obj):
+        request = self.context.get("request")
+        if request is None or not request.user.is_authenticated:
+            return False
+        return any(user.pk == request.user.pk for user in obj.starred_by.all())
+
+
+class ExperienceSerializer(serializers.ModelSerializer):
+    category_label = serializers.CharField(source="get_category_display", read_only=True)
+    ended_at = NullableDateField(allow_null=True, required=False)
+    is_ongoing = serializers.BooleanField(read_only=True)
+    star_count = serializers.SerializerMethodField()
+    is_starred = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Experience
+        fields = [
+            "id",
+            "title",
+            "description",
+            "category",
+            "category_label",
+            "thumbnail",
+            "started_at",
+            "ended_at",
+            "is_ongoing",
+            "star_count",
+            "is_starred",
+        ]
+        read_only_fields = ["id"]
+
+    def validate_title(self, value):
+        title = strip_tags(value).strip()
+        if not title:
+            raise serializers.ValidationError(
+                "Experience title cannot contain only HTML tags."
+            )
+        return title
+
+    def validate_description(self, value):
+        description = strip_tags(value).strip()
+        if not description:
+            raise serializers.ValidationError(
+                "Experience description cannot contain only HTML tags."
+            )
+        return description
+
+    def validate_thumbnail(self, value):
+        if not value:
+            return value
+
+        thumbnail = strip_tags(value).strip()
+        try:
+            URLValidator(schemes=["http", "https"])(thumbnail)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError("Enter a valid thumbnail URL.") from exc
+        return thumbnail
+
+    def validate(self, attrs):
+        started_at = attrs.get(
+            "started_at", getattr(self.instance, "started_at", None)
+        )
+        ended_at = attrs.get("ended_at", getattr(self.instance, "ended_at", None))
+        if started_at and ended_at and ended_at < started_at:
+            raise serializers.ValidationError(
+                {"ended_at": "End date cannot be earlier than start date."}
+            )
+        return attrs
 
     def get_star_count(self, obj):
         return obj.starred_by.count()
