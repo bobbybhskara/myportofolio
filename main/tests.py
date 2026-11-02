@@ -1095,7 +1095,7 @@ class ProjectTest(TestCase):
         self.assertContains(response, "js/projects.js")
         self.assertContains(
             response,
-            f'data-projects-endpoint="{reverse("main:get_projects_json")}"',
+            f'data-projects-endpoint="{reverse("api:project-list")}"',
         )
         self.assertNotContains(response, self.project.title)
 
@@ -1683,6 +1683,23 @@ class ProjectTest(TestCase):
         self.assertContains(response, 'data-is-authenticated="true"')
         self.assertContains(response, "data-star-url-template=")
         self.assertContains(response, "data-csrf-token=")
+
+    def test_projects_page_supplies_csrf_for_api_star(self):
+        client = Client(enforce_csrf_checks=True)
+        self.assertTrue(client.login(username=self.regular_user.username, password=self.password))
+
+        page = client.get(reverse("main:show_projects"))
+        self.assertEqual(page.status_code, 200)
+        token = client.cookies["csrftoken"].value
+        response = client.post(
+            reverse("api:project-star", args=[self.project.id]),
+            HTTP_ACCEPT="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["is_starred"])
+        self.assertTrue(self.project.starred_by.filter(pk=self.regular_user.pk).exists())
 
     def test_logged_in_user_can_star_and_unstar_project(self):
         self.client.force_login(self.regular_user)

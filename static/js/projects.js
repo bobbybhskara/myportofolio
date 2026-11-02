@@ -6,9 +6,14 @@
 
     const DUMMY_UUID = "00000000-0000-0000-0000-000000000000";
     const SEARCH_DEBOUNCE_DELAY = 300;
+    const PROJECT_FIELDS = [
+        "title", "role", "description", "thumbnail",
+        "primary_link_label", "primary_link_url",
+        "secondary_link_label", "secondary_link_url",
+        "third_link_label", "third_link_url", "note", "display_order",
+    ];
     const config = {
         projectsEndpoint: app.dataset.projectsEndpoint,
-        createProjectEndpoint: app.dataset.createProjectEndpoint,
         starUrlTemplate: app.dataset.starUrlTemplate,
         editUrlTemplate: app.dataset.editUrlTemplate,
         deleteUrlTemplate: app.dataset.deleteUrlTemplate,
@@ -93,7 +98,6 @@
             `;
         }
 
-        const starUrl = projectUrl(config.starUrlTemplate, projectId);
         const starredClass = project.is_starred ? " is-starred" : "";
         const starText = project.is_starred ? "Unstar" : "Star";
         const starTitle = project.is_starred
@@ -101,20 +105,17 @@
             : "Star this project";
 
         return `
-            <form method="post" action="${escapeHtml(starUrl)}" class="star-form">
-                <input type="hidden" name="csrfmiddlewaretoken" value="${escapeHtml(config.csrfToken)}">
-                <button type="submit" class="button button-star${starredClass}" title="${starTitle}">
-                    <span aria-hidden="true">★</span>
-                    ${starText}
-                    <span class="star-count">${project.star_count}</span>
-                </button>
-            </form>
+            <button type="button" class="button button-star${starredClass}"
+                    data-action="star" data-id="${escapeHtml(projectId)}" title="${starTitle}">
+                <span aria-hidden="true">★</span>
+                ${starText}
+                <span class="star-count">${project.star_count}</span>
+            </button>
         `;
     }
 
-    function buildProjectCardElement(item) {
-        const project = item.fields;
-        const projectId = item.pk;
+    function buildProjectCardElement(project) {
+        const projectId = project.id;
         const articleElement = document.createElement("article");
         articleElement.className = "project-card";
         articleElement.tabIndex = 0;
@@ -130,10 +131,8 @@
             : "";
         const deleteHtml = config.isSuperuser
             ? `
-                <form method="post" action="${escapeHtml(projectUrl(config.deleteUrlTemplate, projectId))}" class="project-delete-form">
-                    <input type="hidden" name="csrfmiddlewaretoken" value="${escapeHtml(config.csrfToken)}">
-                    <button type="submit" class="project-delete-trigger">Delete</button>
-                </form>
+                <button type="button" class="project-delete-trigger"
+                        data-action="delete" data-id="${escapeHtml(projectId)}">Delete</button>
             `
             : "";
 
@@ -157,15 +156,6 @@
             </div>
             <h2 class="project-mobile-title">${escapeHtml(project.title)}</h2>
         `;
-
-        const deleteForm = articleElement.querySelector(".project-delete-form");
-        if (deleteForm) {
-            deleteForm.addEventListener("submit", (event) => {
-                if (!window.confirm("Delete this project?")) {
-                    event.preventDefault();
-                }
-            });
-        }
 
         return articleElement;
     }
@@ -193,8 +183,8 @@
                 return;
             }
 
-            projectData.forEach((item) => {
-                gridContainer.appendChild(buildProjectCardElement(item));
+            projectData.forEach((project) => {
+                gridContainer.appendChild(buildProjectCardElement(project));
             });
             displayPageSection({ showGrid: true });
         } catch (error) {
@@ -204,51 +194,86 @@
         }
     }
 
+    function apiErrorMessage(data, status) {
+        const messages = Object.values(data).flat().filter(
+            (value) => typeof value === "string",
+        );
+        return messages.join(" ") || `Request failed (HTTP ${status}).`;
+    }
+
+    async function writeProject(url, method, payload) {
+        const response = await fetch(url, {
+            method,
+            headers: {
+                Accept: "application/json",
+                "Content-Type": "application/json",
+                "X-CSRFToken": getCookie("csrftoken") || config.csrfToken,
+            },
+            body: payload === undefined ? undefined : JSON.stringify(payload),
+        });
+        if (response.status === 204 && response.ok) return null;
+
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(apiErrorMessage(data, response.status));
+        }
+        return data;
+    }
+
     async function addProject(event) {
         event.preventDefault();
         const submitButton = projectForm.querySelector('button[type="submit"]');
         submitButton.disabled = true;
 
         try {
-            const response = await fetch(config.createProjectEndpoint, {
-                method: "POST",
-                headers: {
-                    "X-CSRFToken": getCookie("csrftoken") || config.csrfToken,
-                    Accept: "application/json",
-                },
-                body: new FormData(projectForm),
-            });
-            const result = await response.json().catch(() => ({}));
-
-            if (!response.ok) {
-                const errorMessages = result.errors
-                    ? Object.values(result.errors)
-                        .flat()
-                        .map((error) => error.message)
-                    : [result.message || `Request failed (HTTP ${response.status}).`];
-                showToast(
-                    "Failed to add project",
-                    errorMessages.join(" "),
-                    "error",
-                );
-                return;
-            }
+            const fields = new FormData(projectForm);
+            const payload = Object.fromEntries(
+                PROJECT_FIELDS.map((name) => [name, fields.get(name)]),
+            );
+            await writeProject(config.projectsEndpoint, "POST", payload);
 
             projectForm.reset();
             closeProjectModal();
-            showToast("Success", result.message, "success");
+            showToast("Success", "Project created.", "success");
             await fetchProjects(searchInput.value.trim());
         } catch (error) {
             console.error("Error adding project:", error);
-            showToast(
-                "Failed to add project",
-                "Could not connect to the server. Please try again.",
-                "error",
-            );
+            showToast("Failed to add project", error.message, "error");
         } finally {
             submitButton.disabled = false;
         }
     }
+
+    gridContainer.addEventListener("click", async (event) => {
+        const button = event.target.closest("button[data-action]");
+        if (!button || button.disabled) return;
+
+        const action = button.dataset.action;
+        if (action === "delete" && !window.confirm("Delete this project?")) {
+            return;
+        }
+
+        button.disabled = true;
+        try {
+            const template = action === "star"
+                ? config.starUrlTemplate
+                : config.deleteUrlTemplate;
+            await writeProject(
+                projectUrl(template, button.dataset.id),
+                action === "star" ? "POST" : "DELETE",
+            );
+            showToast(
+                "Success",
+                action === "star" ? "Star updated." : "Project deleted.",
+                "success",
+            );
+            await fetchProjects(searchInput.value.trim());
+        } catch (error) {
+            showToast("Request failed", error.message, "error");
+        } finally {
+            button.disabled = false;
+        }
+    });
 
     function searchProjects() {
         const searchQuery = searchInput.value.trim();
