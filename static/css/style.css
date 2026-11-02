@@ -335,7 +335,6 @@ main > section {
 .project-media {
     position: relative;
     aspect-ratio: 16 / 9;
-    min-height: 18rem;
     overflow: hidden;
     background-color: var(--surface);
 }
@@ -368,6 +367,8 @@ main > section {
 
 .project-overlay > * {
     flex-shrink: 0;
+    min-width: 0;
+    max-width: 100%;
 }
 
 .project-card:hover .project-overlay,
@@ -407,6 +408,11 @@ main > section {
     gap: 0.5rem;
     flex-wrap: wrap;
     font-size: 0.76rem;
+}
+
+.project-links > * {
+    min-width: 0;
+    max-width: 100%;
 }
 
 .project-links .button-star {
