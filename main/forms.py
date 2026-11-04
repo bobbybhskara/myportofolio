@@ -35,7 +35,7 @@ class ExperienceForm(ModelForm):
             "thumbnail": "Thumbnail URL",
         }
         widgets = {
-            "title": TextInput(attrs={"placeholder": "Marketing Staff at RISTEK"}),
+            "title": TextInput(attrs={"placeholder": "Example: Senior Product Manager at RISTEK"}),
             "description": Textarea(
                 attrs={
                     "placeholder": "Describe the experience and your contribution",
