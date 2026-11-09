@@ -13,7 +13,6 @@
         experiencesEndpoint: app.dataset.experiencesEndpoint,
         detailUrlTemplate: app.dataset.detailUrlTemplate,
         starUrlTemplate: app.dataset.starUrlTemplate,
-        editUrlTemplate: app.dataset.editUrlTemplate,
         deleteUrlTemplate: app.dataset.deleteUrlTemplate,
         loginUrl: app.dataset.loginUrl,
         csrfToken: app.dataset.csrfToken,
@@ -36,6 +35,7 @@
 
     let experiencesAbortController;
     let experienceDetailAbortController;
+    let isSavingExperience = false;
     let searchDebounceTimer;
 
     function escapeHtml(value) {
@@ -210,6 +210,10 @@
 
     async function openExperienceEditor(experienceId) {
         if (!config.canEdit || !editModal || !editForm) return;
+        if (isSavingExperience) {
+            showToast("Saving experience", "Please wait for the current save to finish.");
+            return;
+        }
 
         experienceDetailAbortController?.abort();
         const controller = new AbortController();
@@ -242,7 +246,6 @@
                 editForm.elements.namedItem(name).value = data[name] ?? "";
             }
             editForm.dataset.experienceId = experienceId;
-            editForm.action = experienceUrl(config.editUrlTemplate, experienceId);
             editForm.hidden = false;
             editForm.elements.namedItem("title").focus();
         } catch (error) {
@@ -306,6 +309,44 @@
             showToast("Failed to add experience", error.message, "error");
         } finally {
             submitButton.disabled = false;
+        }
+    }
+
+    async function saveExperience(event) {
+        event.preventDefault();
+        const experienceId = editForm.dataset.experienceId;
+        if (!config.canEdit || !experienceId || editForm.hidden || isSavingExperience) return;
+
+        const fields = new FormData(editForm);
+        const payload = Object.fromEntries(
+            EXPERIENCE_FIELDS.map((name) => [name, fields.get(name)]),
+        );
+        const submitButton = editForm.querySelector('button[type="submit"]');
+        const submitLabel = submitButton.textContent;
+        isSavingExperience = true;
+        submitButton.disabled = true;
+        submitButton.textContent = "Saving...";
+        editForm.setAttribute("aria-busy", "true");
+
+        try {
+            await writeExperience(
+                experienceUrl(config.detailUrlTemplate, experienceId),
+                "PATCH",
+                payload,
+            );
+
+            if (editModal.matches(":popover-open")) editModal.hidePopover();
+            editForm.reset();
+            delete editForm.dataset.experienceId;
+            showToast("Success", "Experience updated.", "success");
+            await fetchExperiences(searchInput.value.trim());
+        } catch (error) {
+            showToast("Failed to update experience", error.message, "error");
+        } finally {
+            isSavingExperience = false;
+            submitButton.disabled = false;
+            submitButton.textContent = submitLabel;
+            editForm.removeAttribute("aria-busy");
         }
     }
 
@@ -374,6 +415,7 @@
     if (experienceForm) {
         experienceForm.addEventListener("submit", addExperience);
     }
+    editForm?.addEventListener("submit", saveExperience);
 
     fetchExperiences(searchInput.value.trim());
 })();

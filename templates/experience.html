@@ -6,7 +6,7 @@
 {% endblock meta %}
 
 {% block scripts %}
-    <script src="{% static 'js/experiences.js' %}?v=20261109a" defer></script>
+    <script src="{% static 'js/experiences.js' %}?v=20261109b" defer></script>
 {% endblock scripts %}
 
 {% block content %}
@@ -17,7 +17,6 @@
             data-experiences-endpoint="{% url 'api:experience-list' %}"
             data-detail-url-template="{% url 'api:experience-detail' '00000000-0000-0000-0000-000000000000' %}"
             data-star-url-template="{% url 'api:experience-star' '00000000-0000-0000-0000-000000000000' %}"
-            data-edit-url-template="{% url 'main:update_experience' '00000000-0000-0000-0000-000000000000' %}"
             data-delete-url-template="{% url 'api:experience-detail' '00000000-0000-0000-0000-000000000000' %}"
             data-login-url="{% url 'main:login' %}"
             data-csrf-token="{{ csrf_token }}"
