@@ -11,6 +11,7 @@
     ];
     const config = {
         experiencesEndpoint: app.dataset.experiencesEndpoint,
+        detailUrlTemplate: app.dataset.detailUrlTemplate,
         starUrlTemplate: app.dataset.starUrlTemplate,
         editUrlTemplate: app.dataset.editUrlTemplate,
         deleteUrlTemplate: app.dataset.deleteUrlTemplate,
@@ -28,8 +29,13 @@
     const searchForm = document.getElementById("experience-search-form");
     const searchInput = document.getElementById("experience-search-input");
     const experienceForm = document.getElementById("experience-form");
+    const editModal = document.getElementById("edit-experience-modal");
+    const editForm = document.getElementById("experience-edit-form");
+    const editLoading = document.getElementById("experience-edit-loading");
+    const editError = document.getElementById("experience-edit-error");
 
     let experiencesAbortController;
+    let experienceDetailAbortController;
     let searchDebounceTimer;
 
     function escapeHtml(value) {
@@ -127,9 +133,11 @@
         }`;
         const editHtml = config.canEdit
             ? `
-                <a href="${escapeHtml(experienceUrl(config.editUrlTemplate, experienceId))}" class="button button-secondary">
+                <button type="button" class="button button-secondary"
+                        data-action="edit" data-id="${escapeHtml(experienceId)}"
+                        aria-haspopup="dialog" aria-controls="edit-experience-modal">
                     Edit
-                </a>
+                </button>
             `
             : "";
         const deleteHtml = config.isSuperuser
@@ -200,6 +208,62 @@
         return messages.join(" ") || `Request failed (HTTP ${status}).`;
     }
 
+    async function openExperienceEditor(experienceId) {
+        if (!config.canEdit || !editModal || !editForm) return;
+
+        experienceDetailAbortController?.abort();
+        const controller = new AbortController();
+        experienceDetailAbortController = controller;
+
+        editForm.reset();
+        editForm.hidden = true;
+        delete editForm.dataset.experienceId;
+        editLoading.hidden = false;
+        editError.hidden = true;
+        editError.textContent = "";
+        editModal.setAttribute("aria-busy", "true");
+        if (!editModal.matches(":popover-open")) editModal.showPopover();
+
+        try {
+            const response = await fetch(
+                experienceUrl(config.detailUrlTemplate, experienceId),
+                {
+                    headers: { Accept: "application/json" },
+                    signal: controller.signal,
+                },
+            );
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                throw new Error(apiErrorMessage(data, response.status));
+            }
+            if (controller.signal.aborted) return;
+
+            for (const name of EXPERIENCE_FIELDS) {
+                editForm.elements.namedItem(name).value = data[name] ?? "";
+            }
+            editForm.dataset.experienceId = experienceId;
+            editForm.action = experienceUrl(config.editUrlTemplate, experienceId);
+            editForm.hidden = false;
+            editForm.elements.namedItem("title").focus();
+        } catch (error) {
+            if (controller.signal.aborted) return;
+            editError.textContent = `Unable to load this experience. ${error.message}`;
+            editError.hidden = false;
+        } finally {
+            if (!controller.signal.aborted) {
+                editLoading.hidden = true;
+                editModal.removeAttribute("aria-busy");
+            }
+        }
+    }
+
+    editModal?.addEventListener("toggle", (event) => {
+        if (event.newState === "closed") {
+            experienceDetailAbortController?.abort();
+            editModal.removeAttribute("aria-busy");
+        }
+    });
+
     async function writeExperience(url, method, payload) {
         const response = await fetch(url, {
             method,
@@ -250,6 +314,10 @@
         if (!button || button.disabled) return;
 
         const action = button.dataset.action;
+        if (action === "edit") {
+            await openExperienceEditor(button.dataset.id);
+            return;
+        }
         if (action === "delete" && !window.confirm("Delete this experience?")) {
             return;
         }

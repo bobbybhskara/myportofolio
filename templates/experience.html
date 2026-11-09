@@ -6,7 +6,7 @@
 {% endblock meta %}
 
 {% block scripts %}
-    <script src="{% static 'js/experiences.js' %}" defer></script>
+    <script src="{% static 'js/experiences.js' %}?v=20261109a" defer></script>
 {% endblock scripts %}
 
 {% block content %}
@@ -15,6 +15,7 @@
             id="experiences-app"
             class="experience-section"
             data-experiences-endpoint="{% url 'api:experience-list' %}"
+            data-detail-url-template="{% url 'api:experience-detail' '00000000-0000-0000-0000-000000000000' %}"
             data-star-url-template="{% url 'api:experience-star' '00000000-0000-0000-0000-000000000000' %}"
             data-edit-url-template="{% url 'main:update_experience' '00000000-0000-0000-0000-000000000000' %}"
             data-delete-url-template="{% url 'api:experience-detail' '00000000-0000-0000-0000-000000000000' %}"
@@ -75,5 +76,8 @@
 
     {% if user.is_superuser %}
         {% include "components/experience_form_modal.html" %}
+    {% endif %}
+    {% if user.is_superuser or perms.main.change_experience %}
+        {% include "components/experience_edit_modal.html" %}
     {% endif %}
 {% endblock content %}
