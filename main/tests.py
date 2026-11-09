@@ -385,7 +385,7 @@ class MainTest(TestCase):
         self.assertContains(response, 'id="add-experience-modal"')
         self.assertContains(
             response,
-            f'data-edit-url-template="{reverse("main:update_experience", args=[dummy_id])}"',
+            f'data-detail-url-template="{reverse("api:experience-detail", args=[dummy_id])}"',
         )
         self.assertContains(
             response,
