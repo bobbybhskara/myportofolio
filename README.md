@@ -14,6 +14,7 @@ Website portofolio pribadi berbasis Django yang menampilkan profil, pendidikan, 
 - Role Editor melalui Django Group dan permission bawaan Django.
 - Fitur star/unstar Project dan Experience untuk pengguna yang sudah login.
 - Halaman Project dan Experience menggunakan AJAX untuk menampilkan data, mencari tanpa memuat ulang halaman, dan menambahkan data melalui modal.
+- Modal Edit Experience untuk Editor dan superuser, dengan penyimpanan melalui PATCH ke API tanpa memuat ulang halaman.
 - Endpoint JSON publik dengan allowlist field untuk mencegah kebocoran data user.
 - Test otomatis untuk model, autentikasi, CRUD, JSON, dan matriks authorization.
 
@@ -34,14 +35,28 @@ Untuk menjalankan pemeriksaan dan seluruh test:
 
 ```bash
 python manage.py check
-python manage.py test
+python manage.py test main
 ```
+
+Pengujian terakhir menjalankan 160 tes dan seluruhnya lulus, termasuk tes Projects dari Tutorial 7. Cakupannya meliputi hak akses, validasi, field read-only, star, CSRF, serta pemeriksaan database setelah request ditolak.
 
 ## Star Project
 
-Model `Project` memiliki relasi many-to-many `starred_by` dengan model `User`. Toggle star hanya menerima request POST dan form-nya menggunakan CSRF token. Relasi many-to-many memastikan satu user tidak dapat menghasilkan lebih dari satu relasi star untuk Project yang sama.
+Model `Project` memiliki relasi many-to-many `starred_by` dengan model `User`. Toggle star hanya menerima request POST melalui `fetch()`, dengan header `X-CSRFToken`. Relasi many-to-many memastikan satu user tidak dapat menghasilkan lebih dari satu relasi star untuk Project yang sama.
 
 Guest hanya melihat tautan **Login to star**. User biasa, Editor, dan superuser dapat memberi atau membatalkan star. Halaman Project menampilkan jumlah star dan status `Star` atau `Unstar` untuk user aktif.
+
+## API Experience
+
+Experience menggunakan API Django REST Framework untuk menampilkan, mencari, menambah, mengubah, menghapus, dan memberikan star. Editor dan superuser dapat membuka modal Edit yang mengambil detail dari API. Tombol Save mengirim PATCH dengan CSRF; setelah berhasil, daftar diperbarui tanpa reload. Pesan validasi dan penolakan akses ditampilkan melalui toast.
+
+| Endpoint | Method | Fungsi |
+|---|---|---|
+| `/api/v1/experiences/` | GET, POST | Membaca daftar dan menambah Experience |
+| `/api/v1/experiences/<uuid>/` | GET, PUT, PATCH, DELETE | Membaca detail, mengubah, dan menghapus |
+| `/api/v1/experiences/<uuid>/star/` | POST | Memberikan atau membatalkan star |
+
+Pencarian menggunakan parameter `q`, misalnya `/api/v1/experiences/?q=research`. Endpoint daftar dan detail juga dapat dibuka melalui Browsable API.
 
 ## AI Disclosure
 
@@ -125,3 +140,35 @@ Proses serialization diperlukan karena object model Django tidak bisa langsung d
 2. `await` digunakan untuk menunggu Promise dari `fetch()` selesai sebelum kode melanjutkan ke proses berikutnya. Contohnya, `await fetch()` memastikan response dari server sudah diterima, lalu `await response.json()` memastikan data JSON sudah selesai dibaca. Jika `await` tidak digunakan, variabel tersebut masih berupa Promise sehingga data belum bisa dipakai secara langsung dan dapat menyebabkan error atau urutan proses yang tidak sesuai.
 
 3. XSS (Cross-Site Scripting) adalah celah keamanan ketika input user berisi kode HTML atau JavaScript berbahaya yang kemudian dirender oleh website. Risiko ini lebih besar pada AJAX/JavaScript karena data sering dimasukkan ke halaman menggunakan `innerHTML`, yang dapat menganggap input tersebut sebagai HTML aktif. Sementara itu, Django template secara default melakukan escaping terhadap karakter berbahaya. Untuk mengurangi risiko XSS, input Experience dibersihkan di server menggunakan `strip_tags`, URL thumbnail divalidasi, dan teks yang dirender melalui JavaScript di-escape terlebih dahulu.
+
+### Tugas 6
+
+1. **REST, JSON, dan perbedaan PUT dengan PATCH**
+
+   REST adalah gaya perancangan API yang memperlakukan data sebagai resource. Di proyek ini, resource Experience diakses melalui `/api/v1/experiences/`. Aksi terhadap resource mengikuti method HTTP, misalnya GET untuk membaca, POST untuk membuat, PATCH untuk mengubah, dan DELETE untuk menghapus.
+
+   Mengembalikan JSON saja belum cukup untuk menyebut API RESTful karena JSON hanya format data. REST juga membahas cara resource diakses, penggunaan method dan status HTTP yang sesuai, serta komunikasi stateless: setiap request membawa informasi yang diperlukan untuk memprosesnya.
+
+   PUT digunakan untuk mengirim representasi pengganti secara lengkap, sedangkan PATCH digunakan untuk mengubah sebagian field. Contohnya, saat hanya ingin mengganti judul Experience, saya menggunakan PATCH dengan field `title`. Jika ingin mengganti seluruh data Experience, PUT dapat digunakan dengan mengirim seluruh field yang diperlukan.
+
+2. **Peran serializer pada Django REST Framework**
+
+   Serializer mengubah objek model menjadi data yang dapat dirender sebagai JSON. Serializer juga memeriksa input sebelum data disimpan. Di proyek ini, `ExperienceSerializer` menentukan field yang boleh ditampilkan, membersihkan teks menggunakan `strip_tags`, memvalidasi thumbnail, dan memastikan tanggal selesai tidak lebih awal daripada tanggal mulai.
+
+   Dibanding membuat dictionary secara manual dengan `JsonResponse`, serializer membuat representasi dan validasi data lebih konsisten serta lebih mudah digunakan kembali. Field yang ditampilkan ditulis secara eksplisit agar data akun tidak ikut terkirim. Field hasil perhitungan, seperti `star_count` dan `is_starred`, bersifat read-only sehingga tidak dapat diubah melalui payload pengguna.
+
+3. **Autentikasi dan otorisasi**
+
+   Autentikasi menentukan siapa pengguna yang mengirim request. Proyek ini menggunakan `SessionAuthentication` untuk mengenali pengguna dari sesi login. Otorisasi menentukan tindakan yang boleh dilakukan pengguna tersebut.
+
+   Pengunjung hanya boleh membaca, pengguna biasa dapat memberikan atau membatalkan star, Editor dapat mengubah Experience, dan superuser dapat membuat, mengubah, serta menghapusnya. Hak akses Editor diperiksa melalui permission `main.change_experience`.
+
+   Pemeriksaan harus dilakukan melalui permission class di server karena pengguna dapat mengirim request langsung tanpa memakai tombol website. Menyembunyikan tombol hanya mengatur tampilan; server tetap harus menolak tindakan yang tidak diizinkan.
+
+4. **CSRF pada SessionAuthentication dan cara mengujinya**
+
+   Browser otomatis menyertakan cookie sesi ketika mengirim request ke website yang sesuai. Tanpa perlindungan CSRF, situs lain dapat mencoba menyalahgunakan sesi login pengguna untuk mengirim request yang mengubah data.
+
+   Karena itu, request POST, PUT, PATCH, dan DELETE menyertakan header `X-CSRFToken`. Server memeriksa token tersebut sebelum mengizinkan perubahan data.
+
+   `force_authenticate` memaksa request dianggap berasal dari pengguna tertentu sehingga melewati proses autentikasi yang sebenarnya, termasuk pemeriksaan CSRF pada `SessionAuthentication`. Oleh karena itu, pengujian CSRF menggunakan `APIClient(enforce_csrf_checks=True)` dan `.login()`. Tes memastikan request tanpa token atau dengan token salah menghasilkan 403 serta tidak mengubah database, sedangkan request dengan token benar berhasil.
