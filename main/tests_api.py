@@ -1,6 +1,7 @@
 import uuid
 
 from django.contrib.auth.models import Group, Permission, User
+from django.test import override_settings
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
@@ -74,19 +75,23 @@ class ProjectAPITest(APITestCase):
         for user in (None, self.visitor):
             with self.subTest(user=user):
                 self.client.force_authenticate(user=user)
+                expected = (
+                    status.HTTP_401_UNAUTHORIZED
+                    if user is None else status.HTTP_403_FORBIDDEN
+                )
                 self.assertEqual(
                     self.client.post(self.list_url, self.payload, format="json").status_code,
-                    status.HTTP_403_FORBIDDEN,
+                    expected,
                 )
                 self.assertEqual(
                     self.client.patch(
                         self.detail_url, {"title": "Changed"}, format="json"
                     ).status_code,
-                    status.HTTP_403_FORBIDDEN,
+                    expected,
                 )
                 self.assertEqual(
                     self.client.delete(self.detail_url).status_code,
-                    status.HTTP_403_FORBIDDEN,
+                    expected,
                 )
 
         self.assertEqual(Project.objects.count(), 1)
@@ -162,7 +167,7 @@ class ProjectAPITest(APITestCase):
     def test_star_requires_login_and_toggles(self):
         self.assertEqual(
             self.client.post(self.star_url).status_code,
-            status.HTTP_403_FORBIDDEN,
+            status.HTTP_401_UNAUTHORIZED,
         )
         self.client.force_authenticate(user=self.visitor)
         response = self.client.post(self.star_url)
@@ -242,3 +247,50 @@ class ProjectAPITest(APITestCase):
             HTTP_X_CSRFTOKEN=token,
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_token_can_create_and_logout_revokes_it(self):
+        client = APIClient(enforce_csrf_checks=True)
+        login = client.post(
+            reverse("api:api_token_auth"),
+            {"username": "owner", "password": "test-password"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, status.HTTP_200_OK)
+        client.credentials(HTTP_AUTHORIZATION=f"Token {login.data['token']}")
+        created = client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+
+        logout = client.post(reverse("api:api_logout"))
+        self.assertEqual(logout.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(logout.content, b"")
+        rejected = client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(rejected.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(rejected["WWW-Authenticate"], "Token")
+
+    def test_token_login_rejects_invalid_credentials_and_respects_permissions(self):
+        token_url = reverse("api:api_token_auth")
+        failed = self.client.post(
+            token_url, {"username": "visitor", "password": "incorrect"}, format="json"
+        )
+        self.assertEqual(failed.status_code, status.HTTP_400_BAD_REQUEST)
+        login = self.client.post(
+            token_url, {"username": "visitor", "password": "test-password"}, format="json"
+        )
+        self.assertEqual(login.status_code, status.HTTP_200_OK)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {login.data['token']}")
+        self.assertEqual(
+            self.client.post(self.list_url, self.payload, format="json").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    @override_settings(CORS_ALLOW_ALL_ORIGINS=True)
+    def test_flutter_web_preflight_allows_authorization_header(self):
+        response = self.client.options(
+            self.list_url,
+            HTTP_ORIGIN="http://localhost:59500",
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD="POST",
+            HTTP_ACCESS_CONTROL_REQUEST_HEADERS="authorization,content-type",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response["Access-Control-Allow-Origin"], "*")
+        self.assertIn("authorization", response["Access-Control-Allow-Headers"])
